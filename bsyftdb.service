@@ -1,0 +1,15 @@
+[Unit]
+Description=BSYFTDB Flask app (Yahoo Finance sector browser)
+After=network.target mysql.service
+Wants=mysql.service
+
+[Service]
+Type=simple
+User=stocks
+WorkingDirectory=/home/stocks/agents/bsyftdb
+ExecStart=/home/stocks/agents/bsyftdb/venv/bin/python3 -u app.py
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
