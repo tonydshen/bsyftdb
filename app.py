@@ -247,6 +247,8 @@ def get_division(code: str, period: str) -> dict:
             'total_returns': {t: round(float(r), 4)
                               for t, r in ret.items() if pd.notna(r)},
             'ticker_meta':   {t: meta[t] for t in ind_all},
+            'last_prices':   {t: round(float(closes[t].dropna().iloc[-1]), 4)
+                              for t in ind_all if t in closes and closes[t].notna().any()},
         }
 
     entry = {
@@ -275,6 +277,7 @@ def get_industry(div_code: str, major: int, period: str) -> dict:
 
     total_ret = pd.Series(ind_data['total_returns'])
     tmeta     = ind_data['ticker_meta']
+    last_px   = ind_data.get('last_prices', {})
     n         = len(total_ret)
     n_cut     = max(1, n // 10)
 
@@ -291,6 +294,7 @@ def get_industry(div_code: str, major: int, period: str) -> dict:
             'cik':        tmeta.get(t, {}).get('cik', ''),
             'return_pct': round(float(total_ret[t]), 2),
             'market_cap': cap_map.get(t),
+            'price':      last_px.get(t),
         } for t in tlist]
 
     entry = {
@@ -317,6 +321,7 @@ def get_performers(div_code: str, major: int, period: str,
 
     total_ret = pd.Series(ind_data['total_returns'])
     tmeta     = ind_data['ticker_meta']
+    last_px   = ind_data.get('last_prices', {})
     n         = len(total_ret)
 
     n_best  = max(1, int(n * best_pct))
@@ -335,6 +340,7 @@ def get_performers(div_code: str, major: int, period: str,
             'cik':        tmeta.get(t, {}).get('cik', ''),
             'return_pct': round(float(total_ret[t]), 2),
             'market_cap': cap_map.get(t),
+            'price':      last_px.get(t),
         } for t in tlist]
 
     return {'best': _build(best_t), 'worst': _build(worst_t)}
