@@ -17,6 +17,7 @@ Usage:
   venv/bin/python3 classify.py --dry-run    # just count
 """
 import sys
+import threading
 import time
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
@@ -29,12 +30,14 @@ import yfinance as yf
 
 import db
 
-WORKERS         = 4
+WORKERS         = 2
+MIN_INTERVAL    = 0.25    # seconds between request starts, all workers combined (~4/s)
+MAX_INTERVAL    = 2.0     # adaptive slowdown ceiling after rate limits
 SAVE_EVERY      = 100
 REFRESH_DAYS    = 90      # sectors rarely change
 RETRY_NONE_DAYS = 7
-RATE_WAIT       = 90      # seconds to pause after a rate-limit hit
-MAX_RATE_HITS   = 6       # give up (resume next run) after this many pauses
+RATE_WAIT       = 90      # base pause after a rate-limit hit (grows with each hit)
+MAX_RATE_HITS   = 15      # give up (resume next run) after this many pauses
 APP_URL         = 'http://127.0.0.1:5003/api/admin/reload-cache'
 
 
@@ -46,8 +49,25 @@ class RateLimited(Exception):
     pass
 
 
+_interval   = MIN_INTERVAL
+_next_start = 0.0
+_throttle   = threading.Lock()
+
+
+def _wait_turn() -> None:
+    """Space request starts at least _interval seconds apart across all threads."""
+    global _next_start
+    with _throttle:
+        now = time.monotonic()
+        start = max(now, _next_start)
+        _next_start = start + _interval
+    if start > now:
+        time.sleep(start - now)
+
+
 def fetch_one(ticker: str):
     """-> (ticker, sector, industry, quote_type, status). Raises RateLimited."""
+    _wait_turn()
     try:
         info = yf.Ticker(ticker).info or {}
     except Exception as e:
@@ -110,8 +130,12 @@ def main(limit: int | None, dry_run: bool) -> None:
             if rate_hits >= MAX_RATE_HITS:
                 log(f'Rate limited {rate_hits} times — stopping; rerun later to resume.')
                 break
-            log(f'Rate limited — pausing {RATE_WAIT}s ({rate_hits}/{MAX_RATE_HITS})')
-            time.sleep(RATE_WAIT)
+            global _interval
+            _interval = min(MAX_INTERVAL, _interval * 1.5)     # slow down for the rest of the run
+            pause = RATE_WAIT * min(rate_hits, 4)
+            log(f'Rate limited — pausing {pause}s, request spacing now '
+                f'{_interval:.2f}s ({rate_hits}/{MAX_RATE_HITS})')
+            time.sleep(pause)
             continue          # retry the same chunk (successes are already saved; they re-fetch cheaply)
         i += len(chunk)
         if len(buf) >= SAVE_EVERY:
